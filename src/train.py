@@ -17,6 +17,16 @@ from sklearn.metrics import (
 from sklearn.model_selection import RandomizedSearchCV, StratifiedKFold, cross_validate, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.model_selection import RandomizedSearchCV, cross_val_predict
+from sklearn.metrics import (
+    RocCurveDisplay,
+    classification_report,
+    f1_score,
+    precision_recall_curve,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
 
 
 def get_param_grid(model_name: str) -> dict:
@@ -158,18 +168,30 @@ def main() -> None:
     )
     search.fit(X_train, y_train)
     final_model = search.best_estimator_
+        # 3b. Choose threshold from out-of-fold predictions (train data only)
+    oof_proba = cross_val_predict(
+        final_model, X_train, y_train, cv=cv, method="predict_proba", n_jobs=-1
+    )[:, 1]
+
+    prec, rec, thr = precision_recall_curve(y_train, oof_proba)
+    ok = prec[:-1] >= 0.50          # minimum precision you can accept
+    if not ok.any():
+        raise ValueError("No threshold reaches precision >= 0.50. Lower the constraint.")
+    threshold = float(thr[ok][np.argmax(rec[:-1][ok])])
+    print(f"\nChosen threshold (from OOF predictions): {threshold:.3f}")
 
     # 4. Evaluate tuned model on test set
-    y_test_pred = final_model.predict(X_test) # type: ignore
-    y_test_proba = final_model.predict_proba(X_test)[:, 1] # type: ignore
+        # 4. Evaluate tuned model on test set (threshold frozen, test set used once)
+    y_test_proba = final_model.predict_proba(X_test)[:, 1]  # type: ignore
+    y_test_pred = (y_test_proba >= threshold).astype(int)
 
-    print(f"\n=== Tuned {best_name} Test Evaluation ===")
+    print(f"\n=== Tuned {best_name} Test Evaluation (threshold={threshold:.3f}) ===")
     print(f"Best Params: {search.best_params_}")
     print(f"Test ROC-AUC: {roc_auc_score(y_test, y_test_proba):.4f}")
-    print(f"Test F1 (Churn=1): {f1_score(y_test, y_test_pred, pos_label=1):.4f}")
-    print(f"Test Churn Recall (Class 1): {recall_score(y_test, y_test_pred, pos_label=1):.4f}\n")
+    print(f"Test Precision (Churn=1): {precision_score(y_test, y_test_pred):.4f}")
+    print(f"Test Recall (Churn=1): {recall_score(y_test, y_test_pred):.4f}")
+    print(f"Test F1 (Churn=1): {f1_score(y_test, y_test_pred):.4f}\n")
     print(classification_report(y_test, y_test_pred, target_names=["Stayed (0)", "Churned (1)"]))
-
     # Save one chart for README
     fig, ax = plt.subplots(figsize=(6, 4.5))
     RocCurveDisplay.from_estimator(final_model, X_test, y_test, name=f"Tuned {best_name}", ax=ax)
@@ -183,7 +205,7 @@ def main() -> None:
 
     # 5. Save pipeline artifact with joblib
     model_path = models_dir / "churn_model.joblib"
-    joblib.dump(final_model, model_path)
+    joblib.dump({"model": final_model, "threshold": threshold}, model_path)
     print(f"Saved model to: {model_path}")
     print(f"Saved ROC chart to: {chart_path}")
 

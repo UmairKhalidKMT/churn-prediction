@@ -4,13 +4,14 @@ import joblib
 import pandas as pd
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "churn_model.joblib"
-DEFAULT_THRESHOLD = 0.30
+DEFAULT_THRESHOLD = 0.30  # fallback only; the trained threshold saved with the model is preferred
 
 
 def load_model(model_path: Path = DEFAULT_MODEL_PATH):
     if not model_path.exists():
         raise FileNotFoundError(f"Model artifact not found at: {model_path}")
-    return joblib.load(model_path)
+    artifact = joblib.load(model_path)
+    return artifact["model"], artifact["threshold"]
 
 
 def _get_expected_columns(pipeline) -> list[str] | None:
@@ -25,12 +26,19 @@ def _get_expected_columns(pipeline) -> list[str] | None:
 def predict_churn_proba(
     customer_data: dict[str, Any],
     model=None,
-    threshold: float = DEFAULT_THRESHOLD,
+    threshold: float | None = None,
 ) -> dict[str, Any]:
     if not isinstance(customer_data, dict) or not customer_data:
         raise ValueError("customer_data must be a non-empty dictionary.")
 
-    model = model or load_model()
+    # Use the threshold saved at training time unless the caller overrides it
+    if model is None:
+        model, saved_threshold = load_model()
+        threshold = threshold if threshold is not None else saved_threshold
+
+    if threshold is None:
+        threshold = DEFAULT_THRESHOLD
+
     expected_cols = _get_expected_columns(model)
 
     if expected_cols is not None:
