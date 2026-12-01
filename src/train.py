@@ -7,17 +7,9 @@ from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import (
-    RocCurveDisplay,
-    classification_report,
-    f1_score,
-    recall_score,
-    roc_auc_score,
-)
-from sklearn.model_selection import RandomizedSearchCV, StratifiedKFold, cross_validate, train_test_split
+from sklearn.model_selection import RandomizedSearchCV, StratifiedKFold, cross_validate, train_test_split, cross_val_predict
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sklearn.model_selection import RandomizedSearchCV, cross_val_predict
 from sklearn.metrics import (
     RocCurveDisplay,
     classification_report,
@@ -128,15 +120,9 @@ def main() -> None:
     for name, estimator in models.items():
         pipe = Pipeline(steps=[("preprocessor", preprocessor), ("model", estimator)])
         cv_scores = cross_validate(
-            pipe,
-            X_train,
-            y_train,
-            cv=cv,
-            scoring={"f1": "f1", "roc_auc": "roc_auc"},
-            n_jobs=-1,
+            pipe, X_train, y_train, cv=cv,
+            scoring={"f1": "f1", "roc_auc": "roc_auc"}, n_jobs=-1,
         )
-        pipe.fit(X_train, y_train)
-        y_pred = pipe.predict(X_test)
         summary_rows.append(
             {
                 "Model": name,
@@ -144,7 +130,6 @@ def main() -> None:
                 "F1 Std": cv_scores["test_f1"].std(),
                 "ROC-AUC Mean": cv_scores["test_roc_auc"].mean(),
                 "ROC-AUC Std": cv_scores["test_roc_auc"].std(),
-                "Test Churn Recall": recall_score(y_test, y_pred, pos_label=1),
             }
         )
 

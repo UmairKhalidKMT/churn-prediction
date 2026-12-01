@@ -1,17 +1,22 @@
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
 import joblib
 import pandas as pd
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "churn_model.joblib"
-DEFAULT_THRESHOLD = 0.30  # fallback only; the trained threshold saved with the model is preferred
 
 
+@lru_cache(maxsize=2)
 def load_model(model_path: Path = DEFAULT_MODEL_PATH):
+    """Return (pipeline, saved_threshold). Old artifacts (a bare pipeline) give threshold None."""
     if not model_path.exists():
         raise FileNotFoundError(f"Model artifact not found at: {model_path}")
     artifact = joblib.load(model_path)
-    return artifact["model"], artifact["threshold"]
+    if isinstance(artifact, dict):
+        return artifact["model"], artifact.get("threshold")
+    return artifact, None
 
 
 def _get_expected_columns(pipeline) -> list[str] | None:
@@ -31,16 +36,16 @@ def predict_churn_proba(
     if not isinstance(customer_data, dict) or not customer_data:
         raise ValueError("customer_data must be a non-empty dictionary.")
 
-    # Use the threshold saved at training time unless the caller overrides it
     if model is None:
         model, saved_threshold = load_model()
-        threshold = threshold if threshold is not None else saved_threshold
-
+        if threshold is None:
+            threshold = saved_threshold
     if threshold is None:
-        threshold = DEFAULT_THRESHOLD
+        raise ValueError(
+            "No decision threshold available. Retrain the model (it saves one) or pass threshold=..."
+        )
 
     expected_cols = _get_expected_columns(model)
-
     if expected_cols is not None:
         missing_cols = [col for col in expected_cols if col not in customer_data]
         if missing_cols:
@@ -50,8 +55,6 @@ def predict_churn_proba(
         row = dict(customer_data)
 
     df = pd.DataFrame([row])
-
-    # Coerce TotalCharges if provided as string/number, matching training prep
     if "TotalCharges" in df.columns:
         df["TotalCharges"] = pd.to_numeric(df["TotalCharges"], errors="coerce")
 
