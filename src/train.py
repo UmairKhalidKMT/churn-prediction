@@ -1,4 +1,5 @@
 from pathlib import Path
+
 import joblib
 import matplotlib.pyplot as plt
 import numpy as np
@@ -7,18 +8,28 @@ from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import RandomizedSearchCV, StratifiedKFold, cross_validate, train_test_split, cross_val_predict
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.metrics import (
     RocCurveDisplay,
     classification_report,
+    confusion_matrix,
     f1_score,
     precision_recall_curve,
     precision_score,
     recall_score,
     roc_auc_score,
 )
+from sklearn.model_selection import (
+    RandomizedSearchCV,
+    StratifiedKFold,
+    cross_val_predict,
+    cross_validate,
+    train_test_split,
+)
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+
+MIN_PRECISION = 0.50
 
 
 def get_param_grid(model_name: str) -> dict:
@@ -100,7 +111,7 @@ def main() -> None:
         ]
     )
 
-    # 2. Compare candidate models with 5-fold StratifiedKFold CV
+    # 2. Compare candidate models with 5-fold StratifiedKFold CV (training data only)
     models = {
         "Logistic Regression": LogisticRegression(max_iter=1000, random_state=42),
         "Random Forest": RandomForestClassifier(n_estimators=200, random_state=42),
@@ -120,8 +131,12 @@ def main() -> None:
     for name, estimator in models.items():
         pipe = Pipeline(steps=[("preprocessor", preprocessor), ("model", estimator)])
         cv_scores = cross_validate(
-            pipe, X_train, y_train, cv=cv,
-            scoring={"f1": "f1", "roc_auc": "roc_auc"}, n_jobs=-1,
+            pipe,
+            X_train,
+            y_train,
+            cv=cv,
+            scoring={"f1": "f1", "roc_auc": "roc_auc"},
+            n_jobs=-1,
         )
         summary_rows.append(
             {
@@ -153,20 +168,35 @@ def main() -> None:
     )
     search.fit(X_train, y_train)
     final_model = search.best_estimator_
-        # 3b. Choose threshold from out-of-fold predictions (train data only)
+
+    # 3b. Choose the threshold from out-of-fold predictions (training data only)
     oof_proba = cross_val_predict(
         final_model, X_train, y_train, cv=cv, method="predict_proba", n_jobs=-1
     )[:, 1]
 
     prec, rec, thr = precision_recall_curve(y_train, oof_proba)
-    ok = prec[:-1] >= 0.50          # minimum precision you can accept
+    ok = prec[:-1] >= MIN_PRECISION
     if not ok.any():
-        raise ValueError("No threshold reaches precision >= 0.50. Lower the constraint.")
+        raise ValueError(f"No threshold reaches precision >= {MIN_PRECISION}. Lower the constraint.")
     threshold = float(thr[ok][np.argmax(rec[:-1][ok])])
     print(f"\nChosen threshold (from OOF predictions): {threshold:.3f}")
 
-    # 4. Evaluate tuned model on test set
-        # 4. Evaluate tuned model on test set (threshold frozen, test set used once)
+    # Chart of the out-of-fold precision-recall curve with the chosen threshold
+    idx = int(np.argmin(np.abs(thr - threshold)))
+    fig, ax = plt.subplots(figsize=(6, 4.5))
+    ax.plot(rec[:-1], prec[:-1], label="Out-of-fold PR curve")
+    ax.scatter(rec[idx], prec[idx], color="red", zorder=3, label=f"Chosen threshold = {threshold:.3f}")
+    ax.axhline(MIN_PRECISION, color="gray", linestyle="--", label=f"Precision floor = {MIN_PRECISION:.2f}")
+    ax.set_xlabel("Recall")
+    ax.set_ylabel("Precision")
+    ax.set_title("Precision-Recall (out-of-fold, training data)")
+    ax.legend(loc="upper right")
+    plt.tight_layout()
+    pr_chart_path = assets_dir / "pr_curve.png"
+    plt.savefig(pr_chart_path, dpi=150)
+    plt.close(fig)
+
+    # 4. Evaluate on the test set once, with the threshold frozen
     y_test_proba = final_model.predict_proba(X_test)[:, 1]  # type: ignore
     y_test_pred = (y_test_proba >= threshold).astype(int)
 
@@ -177,7 +207,10 @@ def main() -> None:
     print(f"Test Recall (Churn=1): {recall_score(y_test, y_test_pred):.4f}")
     print(f"Test F1 (Churn=1): {f1_score(y_test, y_test_pred):.4f}\n")
     print(classification_report(y_test, y_test_pred, target_names=["Stayed (0)", "Churned (1)"]))
-    # Save one chart for README
+    print("Confusion matrix [[TN, FP], [FN, TP]]:")
+    print(confusion_matrix(y_test, y_test_pred))
+
+    # Save the ROC chart for the README
     fig, ax = plt.subplots(figsize=(6, 4.5))
     RocCurveDisplay.from_estimator(final_model, X_test, y_test, name=f"Tuned {best_name}", ax=ax)
     ax.plot([0, 1], [0, 1], "k--", label="Random Baseline (AUC = 0.50)")
@@ -188,11 +221,12 @@ def main() -> None:
     plt.savefig(chart_path, dpi=150)
     plt.close(fig)
 
-    # 5. Save pipeline artifact with joblib
+    # 5. Save the pipeline and its threshold together
     model_path = models_dir / "churn_model.joblib"
     joblib.dump({"model": final_model, "threshold": threshold}, model_path)
     print(f"Saved model to: {model_path}")
     print(f"Saved ROC chart to: {chart_path}")
+    print(f"Saved PR chart to: {pr_chart_path}")
 
 
 if __name__ == "__main__":
