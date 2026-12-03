@@ -71,7 +71,6 @@ def main() -> None:
     models_dir.mkdir(parents=True, exist_ok=True)
     assets_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Load and prepare data
     df = pd.read_csv(data_path)
     df["TotalCharges"] = pd.to_numeric(df["TotalCharges"], errors="coerce")
 
@@ -111,7 +110,6 @@ def main() -> None:
         ]
     )
 
-    # 2. Compare candidate models with 5-fold StratifiedKFold CV (training data only)
     models = {
         "Logistic Regression": LogisticRegression(max_iter=1000, random_state=42),
         "Random Forest": RandomForestClassifier(n_estimators=200, random_state=42),
@@ -169,7 +167,6 @@ def main() -> None:
     search.fit(X_train, y_train)
     final_model = search.best_estimator_
 
-    # 3b. Choose the threshold from out-of-fold predictions (training data only)
     oof_proba = cross_val_predict(
         final_model, X_train, y_train, cv=cv, method="predict_proba", n_jobs=-1
     )[:, 1]
@@ -181,7 +178,6 @@ def main() -> None:
     threshold = float(thr[ok][np.argmax(rec[:-1][ok])])
     print(f"\nChosen threshold (from OOF predictions): {threshold:.3f}")
 
-    # Chart of the out-of-fold precision-recall curve with the chosen threshold
     idx = int(np.argmin(np.abs(thr - threshold)))
     fig, ax = plt.subplots(figsize=(6, 4.5))
     ax.plot(rec[:-1], prec[:-1], label="Out-of-fold PR curve")
@@ -196,7 +192,6 @@ def main() -> None:
     plt.savefig(pr_chart_path, dpi=150)
     plt.close(fig)
 
-    # 4. Evaluate on the test set once, with the threshold frozen
     y_test_proba = final_model.predict_proba(X_test)[:, 1]  # type: ignore
     y_test_pred = (y_test_proba >= threshold).astype(int)
 
@@ -210,7 +205,6 @@ def main() -> None:
     print("Confusion matrix [[TN, FP], [FN, TP]]:")
     print(confusion_matrix(y_test, y_test_pred))
 
-    # Save the ROC chart for the README
     fig, ax = plt.subplots(figsize=(6, 4.5))
     RocCurveDisplay.from_estimator(final_model, X_test, y_test, name=f"Tuned {best_name}", ax=ax)
     ax.plot([0, 1], [0, 1], "k--", label="Random Baseline (AUC = 0.50)")
@@ -221,7 +215,6 @@ def main() -> None:
     plt.savefig(chart_path, dpi=150)
     plt.close(fig)
 
-    # 5. Save the pipeline and its threshold together
     model_path = models_dir / "churn_model.joblib"
     joblib.dump({"model": final_model, "threshold": threshold}, model_path)
     print(f"Saved model to: {model_path}")
