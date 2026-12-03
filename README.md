@@ -118,7 +118,6 @@ Prediction output:
 The saved artifact is a dictionary, `{"model": <fitted Pipeline>, "threshold": <float>}`. `predict.py` uses the saved threshold unless you pass `threshold=` explicitly, and raises an error if no threshold is available. Re-run `train.py` after any change to the data or model so the threshold stays in sync. A saved model also depends on the scikit-learn version it was trained with, so retrain if you change versions.
 
 ## 7. Project Structure
-```text
 churn-prediction/
 ├── assets/
 │   ├── pr_curve.png            # out-of-fold PR curve with the chosen threshold
@@ -127,6 +126,8 @@ churn-prediction/
 │   └── customer_churn.csv      # download from Kaggle (see How to Run)
 ├── models/
 │   └── churn_model.joblib      # {"model": Pipeline, "threshold": float}
+├── notebooks/
+│   └── churn-prediction.ipynb  # exploratory analysis
 ├── reports/
 │   └── figures/
 │       └── permutation_importance.png
@@ -135,7 +136,5 @@ churn-prediction/
 │   └── train.py
 ├── tests/
 │   └── test_pipeline.py
-├── churn-prediction.ipynb      # exploratory analysis
 ├── README.md
 └── requirements.txt
-```
